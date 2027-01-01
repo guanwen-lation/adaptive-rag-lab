@@ -1,0 +1,17 @@
+# Local environment and licensed resources
+.venv/
+.models/
+.cache/
+.local/
+__pycache__/
+*.py[cod]
+*.zip
+*.log
+.env*
+/dev.csv
+/depth.csv
+/plan.txt
+/HANDOFF.md
+*.part
+.vscode/
+.idea/
