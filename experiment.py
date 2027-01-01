@@ -20,6 +20,11 @@ from neural import Pipeline, rerank, CACHE
 OUT = ROOT / "results"
 SEED = 42
 METHODS = ("bm25", "dense", "rrf", "fixed10", "fixed20", "fixed40", "random", "gap", "adaptive")
+EXCLUDED_TRAIN = {"871", "1291"}  # These texts recur under test IDs 870 and 1292.
+
+
+def training_ids(train, dev):
+    return sorted(set(train) - set(dev) - EXCLUDED_TRAIN)
 
 
 def split_data(split):
@@ -34,8 +39,9 @@ def split_data(split):
             q, d, label = line.split()
             if int(label) > 0:
                 test[q].add(d)
-    common = {queries[q] for q in train} & {queries[q] for q in test}
-    if train.keys() & test.keys() or common:
+    retained = training_ids(train, dev) + dev
+    common = {queries[q] for q in retained} & {queries[q] for q in test}
+    if set(retained) & test.keys() or common:
         raise ValueError(f"Training/test overlap, exact texts: {len(common)}")
     return docs, queries, {q: test[q] for q in sorted(test)}
 
