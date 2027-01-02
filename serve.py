@@ -9,7 +9,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from baseline import ROOT
 from answer import Demo
 
-PUBLIC = {"index.html", "site.css", "app.js", "data.js", "defense.pptx"}
+PUBLIC = {"index.html", "site.css", "app.js", "data.js", "defense.pptx",
+          "routing.js", "v2.js", "v2.css"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -24,7 +25,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        name = "index.html" if self.path == "/" else self.path.removeprefix("/")
+        path = self.path.partition("?")[0]
+        name = "index.html" if path == "/" else path.removeprefix("/")
         if name not in PUBLIC or not (ROOT / "docs" / name).is_file():
             return self.send(404, {"error": "Not found"})
         mime = "text/javascript" if name.endswith(".js") else mimetypes.guess_type(name)[0]

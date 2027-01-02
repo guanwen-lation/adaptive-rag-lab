@@ -1,21 +1,31 @@
 # Adaptive RAG Lab
 
-在 BEIR SciFact 的 5,183 篇文献中检索证据。平均每题只能重新阅读 20 篇候选时，按两路检索结果的分歧分配深度，能否提高前十名的排序质量？
+在 BEIR SciFact 的 5,183 篇文献中检索证据。V2 用两组岭回归预测重排能提高多少分，逐题选择跳过、重排 10 篇或 20 篇。
 
-**研究结论**　300 条官方测试查询上，自适应的 nDCG@10 为 0.6535，固定 20 为 0.6400。配对分差的 95% 区间为 [−0.00074, 0.02784]，包含零。直接使用 RRF 融合达到 0.6809，超过本次全部神经重排配置。单数据集、单重排模型，不能推断普遍效果。
+**[打开在线教学站](https://guanwen-lation.github.io/adaptive-rag-lab/)**　·　[V2 实验报告](V2_REPORT.md)　·　[V2 冻结方案](V2_PROTOCOL.md)　·　[逐题结果](results/v2/holdout.csv)
 
-[实验报告](REPORT.md)　·　[冻结协议](PROTOCOL.md)　·　[中文课程](docs/index.html)　·　[答辩幻灯片](docs/defense.pptx)　·　[第一天练习](docs/day01.md)
+| V2 内部留出集，176 条查询 | 平均重排篇数 | nDCG@10 | Recall@10 |
+| --- | ---: | ---: | ---: |
+| 直接融合 RRF | 0 | 0.6772 | 0.8082 |
+| 固定 MiniLM 20 | 20 | 0.6538 | 0.7983 |
+| V2 按需重排 | 5.51 | 0.6868 | 0.8338 |
+
+V2 比固定 20 少处理 72.4% 的查询文档对。主比较相对直接融合的平均分差为 +0.00964，按文献组重抽样的 95% 区间为 [−0.01206, 0.03347]，尚不能确认稳定提升。V2 没有重用 V1 官方测试分数选参，两个版本的分区和重排器不同。
+
+**V1 历史实验**　300 条官方测试查询上，自适应的 nDCG@10 为 0.6535，固定 20 为 0.6400。配对分差的 95% 区间为 [−0.00074, 0.02784]，包含零。直接使用 RRF 融合达到 0.6809，超过 V1 全部神经重排配置。
+
+[V1 实验报告](REPORT.md)　·　[V1 冻结协议](PROTOCOL.md)　·　[V1 答辩幻灯片](docs/defense.pptx)　·　[第一天练习](docs/day01.md)
 
 ## 从哪里开始
 
-- **只想学习**　下载或克隆整个仓库，双击 `docs/index.html`。无需安装环境即可浏览 6 课、切换预算、手算 BM25、逐题查看 300 道测试题。GitHub 文件预览只显示 HTML 源代码。
+- **只想学习**　直接访问教学站，或下载仓库后双击 `docs/index.html`。可浏览 8 课、调整验证集计算成本、手算 BM25，回放 V1 官方测试及 V2 内部留出结果。公开站点上的问答仅回放两道实测示例。
 - **在已配置的 Windows 电脑上**　双击 `learn.bat`，等待本机服务打开浏览器。保留命令窗口即可提问。退出按 Ctrl+C。若 8765 端口已有本项目实例，直接访问 [本地页面](http://127.0.0.1:8765/)。
 - **只跑标准库版本**　已有 scifact.zip 时，双击 `start.bat` 或分别运行 `python baseline.py`、`python depth.py`。两者会覆盖本地 dev.csv 和 depth.csv，不动 results/。
 - **练习顺序**　先讲清 #1241，再手算第二课 D2 的得分，最后解释 #303 为何掉出前十。每课都有独立练习和复试追问。勾选仅在浏览器本地保存。
 
 ## 在新机器上复现
 
-参考环境为 Windows x64、Python 3.12、支持 AVX2 的 CPU。默认使用 CPU 与 4 个推理线程，首次需联网访问 PyPI、BEIR 和 Hugging Face。下载约 124 MB 数据及模型，另需 Python 依赖。无需 API 密钥。请遵守原数据与各模型的使用条款。权重、原始数据、用户记录和环境均未入库。
+参考环境为 Windows x64、Python 3.12、支持 AVX2 的 CPU。默认使用 CPU 与 4 个推理线程，首次需联网访问 PyPI、BEIR 和 Hugging Face。下载约 153 MB 数据及模型，另需 Python 依赖。无需 API 密钥。请遵守原数据与各模型的使用条款。仓库含拟合后的轻量路由参数，外部预训练大文件和原始数据需运行 prepare.py 获取。V1 老用户请重新运行 prepare.py 补齐 MiniLM 重排器。
 
 在仓库根目录打开 PowerShell，使用单独的 Python 3.12 环境。系统 Python 3.15 无需卸载。
 
@@ -30,7 +40,23 @@ py -3.12 -m venv .venv
 
 在 Linux x86-64 上使用 `python3.12 -m venv .venv`，下文解释器换成 `.venv/bin/python`。本项目实测环境为 Windows。若 8765 被其他服务占用，加 `--port 8766`。
 
-### 复现研究结果
+### 运行与复现 V2
+
+单题使用 `--auto`，也可在本地网页选择“V2 自动”。直接使用仓库中的模型即可。想从零重训时，按下面顺序复现，输出会覆盖 results/v2 和 docs/routing.js。不要用留出表现挑选下一版参数。
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 answer.py --auto "How do mitochondria generate energy?"
+.\.venv\Scripts\python.exe v2_split.py
+.\.venv\Scripts\python.exe v2_collect.py development
+.\.venv\Scripts\python.exe v2.py train
+.\.venv\Scripts\python.exe v2_collect.py holdout
+.\.venv\Scripts\python.exe v2.py holdout
+.\.venv\Scripts\python.exe -m unittest -v
+```
+
+[router.py](router.py) 实现训练与推理，[v2_split.py](v2_split.py) 按相关文献分组，[v2.py](v2.py) 负责选参和分组置信区间。前两个采集与训练步骤只处理训练和验证样本。V2 沿用双路召回，重排改用 [ms-marco-MiniLM-L6-v2](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2)。首次研究冻结于提交 ec16fb5。
+
+### 复现 V1 研究结果
 
 以下命令会更新相应 results 文件。先保留已有 Git 版本。仅在复现已冻结方案时调用 test，任何新策略先在训练池和验证集开发。
 

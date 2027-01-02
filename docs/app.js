@@ -26,7 +26,7 @@ candidates = hits["rrf"][:depth]
 scores = pipe.score(question, candidates)
 ranked = rerank(candidates, scores, depth)</pre>
 <p><code>answer.py → Demo.ask</code> 中的 hits 是字典。<code>[:depth]</code> 从列表开头取 depth 项。ranked 保存重排后的文档编号。问答演示把首篇片段送入生成模型，实验则用标注评价前十。</p>`,
-"把上方预算从自适应切到固定，找出 A 少看的篇数和 B、C 分别多看的篇数。","A 少看 20 篇，B 和 C 各多看 10 篇，总篇数不变。","如何区分检索失败和生成失败？","先看所需证据有没有进入模型实际读到的片段，再核验回答是否忠实表达证据。文档相关也可能截掉关键句。"],
+"把 V1 对照区的预算从自适应切到固定，找出 A 少看的篇数和 B、C 分别多看的篇数。","A 少看 20 篇，B 和 C 各多看 10 篇，总篇数不变。","如何区分检索失败和生成失败？","先看所需证据有没有进入模型实际读到的片段，再核验回答是否忠实表达证据。文档相关也可能截掉关键句。"],
 ["BM25 词频","同一个词，重复几次才有用？",
 `<p>词频（TF）数一篇里出现几次。文档频率（DF）数几篇里出现过。倒排索引（Inverted Index）把词映射到一串文档编号和计数，所以下面列表的长度就是 DF。</p>
 <pre># baseline.py · BM25.search
@@ -89,19 +89,50 @@ nDCG@10 = 0.63093 / 1.63093 ≈ 0.3869</div>
 <p><a href="https://arxiv.org/abs/2404.18185">阅读 Meng 等的截断研究</a>，对照他们的检索器、重排器和数据集。本项目把已有思路组合成一次小规模实验，不宣称首创。</p>`,
 "独立任务：在实验表找出最好的无重排方法，说明它为何值得保留。","RRF 的 0.6809 高于本次所有重排配置，且节省神经重排计算。","复试追问：如何用一分钟介绍项目贡献与局限？","先说等预算问题，再交代两路召回、交集分配与随机对照。报告差值和区间，最后指出整批决策、单一数据集和生成未经系统评测。请用自己的语言重述。"]
 ];
+lessons.push(
+["学习重排收益","模型怎样学会跳过重排？",
+`<p>假设一篇唯一的相关文献已经排第一，再重排的最好结果也只是保住第一。V2 想学的是：给定初排信号，重排预计能带来多少分数变化？</p>
+<h3>训练时怎样造出答案？</h3>
+<div class="formula">yₖ = nDCG@10(重排 k 篇) − nDCG@10(直接融合)</div>
+<p>每条训练查询都算两次增益，分别对应 k=10、20。负值代表退步。推理时未知真实答案，只看查询词数、榜首是否一致、两路前十交集等 11 个特征。训练时读标注，在线决策不读标注。</p>
+<h3>岭回归（Ridge Regression）</h3>
+<div class="formula">预测增益 = b + z₁w₁ + … + z₁₁w₁₁
+损失 = Σ(真实增益 − 预测增益)² + 50 × Σwⱼ²</div>
+<p>每列减训练均值再除以训练标准差，得到 z。w 是特征系数，b 是截距。第一项惩罚预测误差，第二项限制系数过大。50 控制惩罚强度。两个深度各学一组参数，模型用 NumPy 直接求解。</p>
+<pre># router.py · fit，Z 的每列均值为零
+# 对 W 求导并令导数为零，得到
+# (ZᵀZ + 50I)W = Zᵀ(Y − 平均增益)
+coef = np.linalg.solve(z.T @ z + 50 * np.eye(11),
+                       z.T @ (y-y.mean(axis=0)))</pre>
+<p>每行是一道训练题，Z 有 374 行和 11 列，Y 有 374 行和 2 列。I 是单位矩阵，@ 表示矩阵乘法。可在 results/v2/router.json 查看实际参数。</p>`,
+"若一篇唯一相关文献从第 3 名到第 1 名，训练目标是多少？","原得分为 1/log₂(4)=0.5，新分为 1，目标为 +0.5。","为什么只在训练集计算标准化参数？","验证集和留出集用于模拟新输入。拟合时偷看它们的分布会破坏隔离。"],
+["逐题决策","少算了，是否也排得更好？",
+`<p>两种决策都带来额外计算。每 10 篇扣 λ 分，作为对计算成本的偏好。最终配置 λ=0.015，由验证集选出。</p>
+<div class="formula">跳过得 0 分
+10 篇得 预测增益₁₀ − λ
+20 篇得 预测增益₂₀ − 2λ</div>
+<pre># router.py · decide
+utility = [0., gains[0]-penalty, gains[1]-2*penalty]
+depth = (0, 10, 20)[np.argmax(utility)]</pre>
+<p>argmax 返回最大值的下标，并列时取更浅的选择。以 #434 为例，两个预测增益是 0.0742、0.1111，扣费后选 20 篇。回放中可以揭晓真实得分。再看 #21 与 #376，找出误判发生在哪一步。</p>
+<h3>两组实验要分开读</h3>
+<p>V1 比较同一批查询上的等额分配。V2 允许每题跳过，在验证集限制平均最多 10 篇。新留出集平均 5.51 篇。把深度随机打乱可得到同等篇数下的随机期望。若要证明一个选择信号有用，还应考察多批数据的不确定性。</p>
+<p>留出数据把共享正例文献的查询分为 119 组。抽样时整组重抽可以保留同组相关性。平均分差为 +0.0096，95% 区间跨零，因此不能断言对新数据稳定有效。</p>`,
+"预测增益为 0.02、0.03，λ=0.015 时选多少篇？","三种分数为 0、0.005、0，选 10 篇。","减少 72.4% 的文本对，能说响应时间也降低 72.4% 吗？","不能。检索、生成等步骤仍有成本。表里是重排篇数及前缀计时，完整服务还需要单独实测。"]);
 let done=new Set();
 try{done=new Set(JSON.parse(localStorage.getItem("rag-lessons")||"[]"))}catch{}
 function showLesson(i,scroll=false) {
   const [label,title,html,task,sol,interview,hint]=lessons[i];
   $("#chapters").innerHTML=lessons.map(([name],j)=>`<button aria-pressed="${i===j}"><b>${done.has(j)?"✓":"0"+(j+1)}</b>${name}</button>`).join("");
   all("#chapters button").forEach((b,j)=>b.onclick=()=>showLesson(j,true));
-  $("#progress").textContent="已自查 "+done.size+" / 6 课";
+  $("#progress").textContent="已自查 "+done.size+" / "+lessons.length+" 课";
   $("#lesson").innerHTML=`<h2>${title}</h2>${html}<h3>独立练习</h3><p>${task}</p>
   <details><summary>完成后查看解法</summary><p>${sol}</p></details>
   <details><summary>复试追问　${interview}</summary><p>${hint}</p></details>
-  <div class="row between lessonEnd"><button id="mark">${done.has(i)?"撤销本课自查":"✓ 我已完成自查"}</button><button class="primary" id="next">${i===5?"查看实验":"下一课"}　→</button></div>`;
+  <div class="row between lessonEnd"><button id="mark">${done.has(i)?"撤销本课自查":"✓ 我已完成自查"}</button><button class="primary" id="next"></button></div>`;
   $("#mark").onclick=()=>{done.has(i)?done.delete(i):done.add(i);try{localStorage.setItem("rag-lessons",JSON.stringify([...done]))}catch{}showLesson(i)};
-  $("#next").onclick=()=>i===5?$("#evidence").scrollIntoView():showLesson(i+1,true);
+  $("#next").textContent=i===lessons.length-1?"查看 V2 实验　→":"下一课　→";
+  $("#next").onclick=()=>i===lessons.length-1?$("#study").scrollIntoView():showLesson(i+1,true);
   if (i===1) {
     const update=()=>{
       const t=+$("#tf").value, avg=(t+5)/3;
@@ -137,22 +168,33 @@ function trace(id) {
 }
 all("[data-id]").forEach(b=>b.onclick=()=>trace(b.dataset.id));$("#qid").onchange=e=>trace(e.target.value);trace("1241");
 const offline=location.hostname!=="127.0.0.1", good=$("#q").value,bad="What is the main function of mitochondria?";
-const info="双击项目中的 learn.bat 启动本地模型。当前离线页面仍可使用课程和全部实验回放。";
-if(offline){$("#reply").textContent=info;$("#submit").textContent="如何启动模型？"}
+const info="这里回放本机实测的两道示例。切换策略后点查看。自定义问题请在本机运行 learn.bat。";
+if(offline){$("#reply").textContent=info;$("#submit").textContent="查看实测回答";$("#q").readOnly=true}
+$("#depth").onchange=()=>{$("#reply").textContent=offline?info:""};
 $("#good").onclick=()=>{$("#q").value=good;$("#reply").textContent=offline?info:""};
 $("#bad").onclick=()=>{$("#q").value=bad;$("#reply").textContent=offline?info:""};
 $("#question").onsubmit=async e=>{
   e.preventDefault();
   const out=$("#reply");
-  if(offline){out.innerHTML='<strong>'+info+'</strong><p>打开服务后，请在新窗口重新提交问题。</p>';return}
+  if(offline){
+    const auto=$("#depth").value==="auto", direct=$("#q").value===good;
+    const answer=auto?(direct?"AMPK":"phospholipid transfer"):(direct?"Mitochondria":"mitochondrial dysfunction");
+    const doc=auto?(direct?"38533515":"4701662"):"8551160";
+    out.innerHTML="<strong></strong><p></p><p class='warning'></p>";
+    out.querySelector("strong").textContent="实测回放　"+answer;
+    out.querySelector("p").textContent="重排 "+(auto?0:$("#depth").value)+" 篇，输入来自 SciFact #"+doc+"。";
+    out.lastChild.textContent=direct&&!auto?"回答与首篇摘要的表述相符。再切换到 V2 自动，观察跳过重排后首篇是否改变。":"这个回答没有正确回应所问内容。原文中出现过答案的字样，也不代表回答正确。";
+    return;
+  }
   out.textContent="本机 CPU 正在检索和生成…"; $("#submit").disabled=true;
   try{
-    const res=await fetch("/ask",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({q:$("#q").value,depth:+$("#depth").value})});
+    const selected=$("#depth").value;
+    const res=await fetch("/ask",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({q:$("#q").value,depth:selected==="auto"?selected:Number(selected)})});
     const data=await res.json();
     if(!res.ok){out.textContent="请输入 1 至 240 个字符的英文问题。";return}
     out.innerHTML="<strong></strong><p class='warning'></p>";
     out.querySelector("strong").textContent="模型回答（待核验）　"+(data.answer||"未生成内容");
-    out.querySelector("p").textContent=`两路重合 ${data.overlap} 篇。回答${data.verbatim?"能":"未能"}在首篇片段中逐字找到。词句命中不保证答对。`;
+    out.querySelector("p").textContent=`两路重合 ${data.overlap} 篇，重排 ${data.depth} 篇。`+(data.gains?"预测增益（10 / 20 篇）为 "+data.gains.map(g=>g.toFixed(4)).join(" / ")+"。":"")+`回答${data.verbatim?"能":"未能"}在首篇片段中逐字找到。词句命中不保证答对。`;
     data.evidence.forEach((r,i)=>{
       const d=document.createElement("details");d.open=i===0;
       const head=document.createElement("summary");head.textContent=(i?"备选":"生成依据")+" · SciFact #"+r.id+" · 融合第 "+r.rrf+" 名 · "+r.title;

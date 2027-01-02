@@ -2,35 +2,71 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>自适应 RAG 实验室 · 从召回到回答</title>
-<link rel="stylesheet" href="site.css">
+<title>自适应 RAG 实验室 · V2 重排收益预测</title>
+<link rel="stylesheet" href="site.css"><link rel="stylesheet" href="v2.css">
 <script src="data.js" defer></script><script src="app.js" defer></script>
+<script src="routing.js" defer></script><script src="v2.js" defer></script>
 </head>
 <body>
 <header><div class="wrap nav">
 <a href="#top" class="logo"><svg viewBox="0 0 32 32" width="32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#06634e"/><path d="M6 10h14m-14 6h20M6 22h9" stroke="#f7ffda" stroke-width="3"/><circle cx="23" cy="22" r="2.3" fill="#ffbf68"/></svg> RAG <b>实验室</b></a>
-<nav><a href="#learn">分步学习</a><a href="#evidence">实验结果</a><a href="#cases">逐题回放</a><a href="#ask">问答演示</a></nav>
-<a class="down" href="defense.pptx" download>答辩 PPT ↓</a>
+<nav><a href="#study">实验结果</a><a href="#replay">逐题回放</a><a href="#learn">分步学习</a><a href="#evidence">V1 对照</a><a href="#ask">问答演示</a></nav>
+<a class="down" href="https://github.com/guanwen-lation/adaptive-rag-lab">GitHub ↗</a>
 </div></header>
 <main id="top">
-<div class="wrap intro">
-<div><div class="eyebrow">SCIFACT &nbsp; / &nbsp; 检索与重排序</div>
-<h1>同样的重排预算，<br>哪道题值得<span>多看？</span></h1>
-<p>从 5,183 篇科学文献中找证据。给每个问题看 20 篇，还是给难题看 40 篇、简单题看 10 篇？用 300 条真实查询检验你的直觉。</p>
-<div class="row"><a class="primary" href="#learn">从第一课开始　↓</a><a class="textlink" href="#evidence">先看研究结论 ↗</a></div>
+<div class="wrap intro hero2">
+<div><div class="eyebrow">SCIFACT　/　V2　重排收益预测</div>
+<h1>什么时候，<br>可以<span>跳过重排？</span></h1>
+<p>从 5,183 篇文献中检索证据。先估计多读几篇能改善多少，再选择直接采用融合排名，或让神经模型重排 10 篇、20 篇。</p>
+<div class="row"><a class="primary" href="#replay">跟着一题做决策　↓</a><a class="textlink" href="#learn">从基础学起 ↗</a></div>
+</div>
+<figure class="matrix">
+<figcaption class="row between"><strong>176 次真实决策</strong><span>内部留出集</span></figcaption>
+<div id="dots" role="group" aria-label="每个圆点代表一条查询，选择后查看该题"></div>
+<div id="dotkey"></div>
+<a id="dotread" href="#replay">选择圆点，查看这一题的结果 ↘</a>
+</figure></div>
+<section id="study" class="light"><div class="wrap">
+<div class="eyebrow">01　/　V2 实验结果</div>
+<div class="row between"><h2>减少了多少计算，排名变好了吗？</h2>
+<div class="toggle"><button data-vset="dev">验证集 · 141</button><button data-vset="holdout" aria-pressed="true">留出集 · 176</button></div></div>
+<div id="vstats"></div>
+<p id="finding"></p>
+<div class="tablewrap"><table><thead><tr><th>策略</th><th>平均重排篇数</th><th>Recall@10</th><th>MRR@10</th><th>nDCG@10</th><th>P95 / 毫秒</th></tr></thead><tbody id="vtable"></tbody></table></div>
+<p class="fine" id="vnote"></p>
+<details><summary>实验怎样避免泄漏？为什么不能直接对比 V1 和 V2 分数？</summary>
+<p>V1 用过的官方测试集只展示历史结果。V2 重新划分训练池，把文本相同或共享正例文献的查询放入同一组，隔离了与验证集关联的 116 条。用 374 条训练，141 条验证选参，冻结后在 176 条内部留出查询上一次评估。不同样本的绝对分数不能直接当成版本增幅。</p>
+<p>区间按相关文献组整体重抽样 5,000 次，每次保留组内所有查询。P95 是检索、特征计算和所选重排批次的耗时第 95 百分位，不含生成和网络。TinyBERT 未单独计时。<a class="textlink" href="https://github.com/guanwen-lation/adaptive-rag-lab/blob/main/V2_REPORT.md">查看实验报告 ↗</a></p></details>
+</div></section>
+<section id="replay"><div class="wrap">
+<div class="eyebrow">02　/　V2 逐题回放</div>
+<h2>模型选对了吗？</h2><p>先只看预测，猜哪种方案最合适。再展开真实结果，用标注检验自己的判断。</p>
+<div class="options row"><button data-example="434">找回证据 #434</button><button data-example="21">重排退步 #21</button><button data-example="376">漏掉机会 #376</button><label>留出查询 <select id="routeid"></select></label></div>
+<div id="decision"></div>
+<details id="reveal"><summary>揭晓三种深度的实际得分</summary><div id="truth"></div></details>
+<div class="sweep">
+<div><div class="eyebrow">动手实验　/　验证集</div><h3>调整每 10 篇的计算成本</h3><p>拖动 λ，看看 141 条验证查询中有多少会跳过重排。这里只模拟选参过程，正式留出结果保持冻结。</p>
+<label for="lambda">成本 λ　<output id="cost"></output></label><input id="lambda" type="range" min="0" max="0.10" step="0.0025" value="0.015">
+<button id="resetCost">恢复正式配置</button></div>
+<div id="whatif" aria-live="polite"></div></div>
+</div></section>
+<section id="learn" class="light"><div class="wrap split">
+<aside><div class="eyebrow">03　/　分步学习</div><h2>读懂这套系统</h2>
+<div id="chapters" aria-label="选择课程"></div><p id="progress"></p></aside>
+<article id="lesson"></article>
+</div></section>
+<section id="evidence"><div class="wrap">
+<div class="intro legacy">
+<div><div class="eyebrow">04　/　V1 历史实验</div>
+<h2>同样的重排预算，<br>哪道题值得多看？</h2>
+<p>V1 按两个检索器的分歧分配篇数。切换模拟器，比较每题固定 20 篇与按整批分配 40、10、10 篇。</p>
+<a class="textlink" href="defense.pptx" download>下载 V1 答辩 PPT ↓</a>
 </div>
 <figure class="budget">
 <div class="row between"><strong>重排预算模拟</strong><div class="toggle"><button data-mode="fixed">固定</button><button data-mode="adaptive" aria-pressed="true">自适应</button></div></div>
 <div id="lanes"></div>
 <figcaption class="row between"><span>示意批次 · 每格代表一篇文档</span><strong id="total">60 篇</strong></figcaption>
 </figure></div>
-<section id="learn" class="light"><div class="wrap split">
-<aside><div class="eyebrow">01 &nbsp; / &nbsp; 分步学习</div><h2>读懂这套系统</h2>
-<div id="chapters" aria-label="选择课程"></div><p id="progress"></p></aside>
-<article id="lesson"></article>
-</div></section>
-<section id="evidence"><div class="wrap">
-<div class="eyebrow">02 &nbsp; / &nbsp; 对照实验</div>
 <div class="row between"><h2>同样重排 20 篇，谁排得更好？</h2>
 <div class="toggle"><button data-set="dev">验证集 · 141</button><button data-set="test" aria-pressed="true">测试集 · 300</button></div></div>
 <p id="conclusion"></p>
@@ -40,17 +76,17 @@
 <div><h3>自适应前十没找到标注文档的原因</h3><div id="errors"></div></div></div>
 </div></section>
 <section id="cases" class="light"><div class="wrap">
-<div class="eyebrow">03 &nbsp; / &nbsp; 测试集回放</div><h2>跟踪一篇相关文档的名次</h2>
+<div class="eyebrow">05　/　V1 官方测试集回放</div><h2>跟踪一篇相关文档的名次</h2>
 <p>看同一道题分别重排 10、20 和 40 篇，会发生什么？下方展示各列表中第一篇有相关标注的文档，多篇相关时可能不是同一篇。</p>
 <div class="row options"><button data-id="1241">找回证据 #1241</button><button data-id="303">掉出前十 #303</button><button data-id="1197">截断太早 #1197</button>
 <label>查询编号 <select id="qid"></select></label></div>
 <div id="trace" aria-live="polite"></div>
 </div></section>
 <section id="ask"><div class="wrap split"><div>
-<div class="eyebrow">04 &nbsp; / &nbsp; 本地问答</div><h2>它答对了吗？</h2>
-<p>检索增强生成（RAG）让模型先读资料再回答。这里把第一篇文献开头的片段交给 FLAN-T5-small，另列两篇供你比较。</p><p>单题可选固定深度。批量分配策略在实验回放中展示。请用英文提问，模型可能答错，只供学习。</p></div>
+<div class="eyebrow">06　/　问答演示</div><h2>它答对了吗？</h2>
+<p>检索增强生成（RAG）让模型先读资料再回答。这里把首篇文献开头的片段交给 FLAN-T5-small，另列两篇供你比较。</p><p>比较 V2 自动决策和 V1 固定 20 的结果。注意两者同时改变了模型和篇数。英文问答仅供学习，模型可能答错。</p></div>
 <div class="demo"><form id="question"><label for="q">英文问题</label><textarea id="q" required maxlength="240">What is the primary energy-generating system in most eukaryotic cells?</textarea>
-<div class="row between"><label>重排 <select id="depth"><option>10</option><option selected>20</option><option>40</option></select> 篇</label><button class="primary" id="submit">运行本地模型 ↗</button></div></form>
+<div class="row between"><label>策略 <select id="depth"><option value="auto">V2 自动</option><option value="10">V1 固定 10</option><option selected value="20">V1 固定 20</option><option value="40">V1 固定 40</option></select></label><button class="primary" id="submit">运行本地模型 ↗</button></div></form>
 <div class="row options"><button id="good">试试直接问法</button><button id="bad">试试反例</button></div>
 <div id="reply" aria-live="polite"></div></div>
 </div></section>

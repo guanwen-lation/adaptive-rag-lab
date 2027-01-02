@@ -8,7 +8,8 @@ import numpy as np
 from tokenizers import Tokenizer
 
 from baseline import ROOT, load
-from neural import Pipeline, rerank, session
+from neural import Encoder, Pipeline, rerank, session
+from router import decide, features, load_router, rank_action
 
 EXAMPLE = "What is the primary energy-generating system in most eukaryotic cells?"
 
@@ -46,6 +47,8 @@ class Demo:
         with zipfile.ZipFile(ROOT / "scifact.zip") as z:
             self.titles = {r["_id"]: r["title"] for r in map(json.loads, z.open("scifact/corpus.jsonl"))}
         self.generator = Generator()
+        self.router = load_router()
+        self.strong = None
 
     @staticmethod
     def validate(question):
@@ -54,6 +57,12 @@ class Demo:
 
     def ask(self, question, depth=20):
         self.validate(question)
+        if depth == "auto":
+            hits = self.pipe.retrieve(question)
+            k, gains = decide(features(question, hits), self.router)
+            answer = self.answer_from_hits(question, hits, k, v2=True)
+            answer.update(gains=gains, penalty=self.router["penalty"])
+            return answer
         if type(depth) is not int or depth not in (10, 20, 40):
             raise ValueError("Depth must be 10, 20 or 40.")
         return self.answer_from_hits(question, self.pipe.retrieve(question), depth)
@@ -69,15 +78,26 @@ class Demo:
         depths = allocate(rows, "adaptive")
         return [self.answer_from_hits(q, row, k) for q,row,k in zip(questions, rows, depths)]
 
-    def answer_from_hits(self, question, hits, depth):
-        candidates = hits["rrf"][:depth]
-        scores = self.pipe.score(question, candidates)
-        ranked = rerank(candidates, scores, depth)
+    def answer_from_hits(self, question, hits, depth, v2=False):
+        candidates = hits["rrf"][:depth or 20]
+        if v2:
+            scores = []
+            if depth:
+                if self.strong is None:
+                    self.strong = Encoder("strong")
+                for i in range(0, depth, 10):
+                    batch = [(question, self.pipe.docs[d]) for d in candidates[i:i+10]]
+                    scores.extend(self.strong.predict(batch).tolist())
+            ranked = rank_action(candidates, scores, depth, self.router["weight"])
+        else:
+            scores = self.pipe.score(question, candidates)
+            ranked = rerank(candidates, scores, depth)
         refs = []
         for doc in ranked[:3]:
             i = candidates.index(doc)
             refs.append(dict(id=doc, title=self.titles[doc], rrf=i+1,
-                             score=round(scores[i], 3), text=self.pipe.docs[doc][:1200]))
+                             score=round(scores[i], 3) if scores else None,
+                             text=self.pipe.docs[doc][:1200]))
         answer = self.generator.generate(question, refs[0]["text"])
         return dict(answer=answer, depth=depth, overlap=hits["overlap"], evidence=refs,
                     verbatim=bool(answer.strip()) and answer.casefold() in refs[0]["text"].casefold())
@@ -87,6 +107,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("question", nargs="?")
     group = p.add_mutually_exclusive_group()
+    group.add_argument("--auto", action="store_true", help="V2 learned depth for one question")
     group.add_argument("--depth", type=int, choices=[10,20,40])
     group.add_argument("--batch", type=argparse.FileType("r", encoding="utf-8-sig"),
                        help="Text file of 3n English questions, one per line")
@@ -99,7 +120,7 @@ if __name__ == "__main__":
         replies = Demo().batch(questions)
     else:
         questions = [args.question or EXAMPLE]
-        replies = [Demo().ask(questions[0], args.depth or 20)]
+        replies = [Demo().ask(questions[0], "auto" if args.auto else args.depth or 20)]
     for q, reply in zip(questions, replies):
         print("Question:", q)
         print("Overlap:", reply["overlap"], "Depth:", reply["depth"])
